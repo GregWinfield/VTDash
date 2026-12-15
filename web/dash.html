@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VT V6 Dash</title>
+<style>
+:root {
+  --bg: #0a0c0f; --panel: #12161b; --panel2: #191e25; --line: #232a33;
+  --text: #e9eef3; --muted: #8b97a4; --dim: #55606c;
+  --accent: #4fc3ee; --ok: #3ddc97; --warn: #f5a524; --bad: #ff4d6d;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.num { font-variant-numeric: tabular-nums; }
+
+header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 10px 14px; padding: 10px 16px; background: rgba(10,12,15,.96); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; letter-spacing: .05em; }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px;
+  background: var(--panel2); color: var(--muted); font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+.pill.live .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.pill.live { color: var(--text); }
+.pill.wait .dot { background: var(--warn); }
+.pill.bad .dot { background: var(--bad); }
+.badge { font-size: 12px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
+.badge.provisional { border-color: var(--warn); color: var(--warn); }
+.spacer { flex: 1; }
+button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 13px; font: inherit; font-size: 14px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button kbd { font: 11px ui-monospace, monospace; color: var(--muted); margin-left: 6px; }
+#logBtn.on { border-color: var(--bad); }
+#logBtn .rec { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--dim); margin-right: 7px; }
+#logBtn.on .rec { background: var(--bad); animation: pulse 1.6s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+main { padding: 14px 16px 30px; display: grid; gap: 14px; max-width: 1500px; margin: 0 auto; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.label { font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.unit { font-size: 14px; color: var(--muted); margin-left: 5px; font-weight: 400; }
+.hidden { display: none !important; }
+
+.hero { display: grid; grid-template-columns: minmax(280px, 1.35fr) repeat(3, minmax(150px, 1fr)); gap: 14px; }
+.gauge { position: relative; display: flex; flex-direction: column; align-items: center; }
+.gauge svg { width: 100%; max-width: 360px; display: block; }
+.gauge .readout { position: absolute; left: 0; right: 0; top: 47%; text-align: center; }
+.gauge .v { font-size: 54px; font-weight: 650; line-height: 1; }
+.arc-bg { stroke: var(--panel2); }
+.arc-val { stroke: var(--accent); transition: stroke-dasharray .12s linear; }
+.arc-val.bad { stroke: var(--bad); }
+.arc-red { stroke: rgba(255,77,109,.45); }
+.tick { stroke: var(--dim); stroke-width: 2; }
+.ticklbl { fill: var(--muted); font-size: 10px; text-anchor: middle; dominant-baseline: middle; }
+.sub { color: var(--muted); font-size: 13px; margin-top: -6px; }
+
+.stat { display: flex; flex-direction: column; justify-content: space-between; min-height: 150px; }
+.stat .v { font-size: 52px; font-weight: 650; line-height: 1.05; }
+.bar { position: relative; height: 6px; border-radius: 3px; background: var(--panel2); overflow: hidden; margin-top: 10px; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); border-radius: 3px;
+  transition: width .12s linear; }
+.warn .v, .warn.v { color: var(--warn); } .warn .bar i { background: var(--warn); }
+.bad .v, .bad.v { color: var(--bad); } .bad .bar i { background: var(--bad); }
+.cold .v { color: #8fb8ff; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.tile .v { font-size: 34px; font-weight: 600; line-height: 1.1; margin-top: 4px; }
+
+.fuel { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.row { display: grid; grid-template-columns: 70px 1fr 78px; align-items: center; gap: 12px; margin-top: 12px; }
+.row .name { color: var(--muted); font-size: 13px; }
+.row .v { text-align: right; font-size: 20px; font-weight: 600; }
+.track { position: relative; height: 14px; border-radius: 7px; background: var(--panel2); overflow: hidden; }
+.track .fill { position: absolute; top: 0; bottom: 0; background: var(--accent); transition: all .12s linear; }
+.track .mid { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--dim); }
+.row.warn .fill { background: var(--warn); } .row.bad .fill { background: var(--bad); }
+.row.warn .v { color: var(--warn); } .row.bad .v { color: var(--bad); }
+
+.lower { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; align-items: start; }
+.allvals { columns: 2 260px; column-gap: 26px; margin-top: 8px; }
+.kv { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line);
+  break-inside: avoid; font-size: 13.5px; }
+.kv .k { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kv .val { white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--panel2); color: var(--muted); }
+.chip.on { color: var(--text); background: #1d3a4a; }
+.chip.alarm { color: #fff; background: #6b1d2c; }
+
+.raw { display: grid; grid-template-columns: 34px repeat(8, 1fr); gap: 3px; margin-top: 10px;
+  font: 12.5px ui-monospace, Consolas, monospace; }
+.raw .off { color: var(--dim); text-align: right; padding-right: 6px; line-height: 24px; }
+.raw .b { text-align: center; line-height: 24px; border-radius: 4px; background: var(--panel2); color: var(--muted); }
+.raw .b.mapped { color: var(--text); }
+.raw .b.hot { background: #1f4f63; color: #fff; }
+.small { font-size: 12.5px; color: var(--muted); }
+.notes { white-space: pre-wrap; margin-top: 8px; }
+.warnlist { color: var(--warn); }
+
+body.stale .v, body.stale .val { opacity: .35; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); opacity: 0;
+  background: var(--panel2); border: 1px solid var(--accent); padding: 10px 18px; border-radius: 10px;
+  transition: all .2s; pointer-events: none; z-index: 10; }
+#toast.show { opacity: 1; transform: translateX(-50%); }
+
+@media (max-width: 1000px) {
+  .hero { grid-template-columns: 1fr 1fr; }
+  .hero .gauge { grid-column: 1 / -1; }
+  .lower { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body class="stale">
+<header>
+  <span class="brand">VT V6 · ALDL</span>
+  <span id="conn" class="pill wait" title=""><span class="dot"></span><span id="connText">Starting…</span></span>
+  <span id="defBadge" class="badge">—</span>
+  <span class="spacer"></span>
+  <span id="counts" class="small num"></span>
+  <button id="markBtn" title="Drop a marker into the log at this moment">Mark<kbd>M</kbd></button>
+  <button id="logBtn"><span class="rec"></span><span id="logText">Log</span></button>
+  <button id="rawBtn" title="Show the raw data bytes">Raw bytes<kbd>R</kbd></button>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="panel gauge" data-slot="rpm">
+      <svg viewBox="0 0 200 165" aria-hidden="true">
+        <g id="ticks"></g>
+        <path class="arc-bg" id="arcBg" fill="none" stroke-width="12" stroke-linecap="round"/>
+        <path class="arc-red" id="arcRed" fill="none" stroke-width="12"/>
+        <path class="arc-val" id="arcVal" fill="none" stroke-width="12" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>
+      </svg>
+      <div class="readout"><div class="v num" id="rpmV">—</div><div class="label" style="margin-top:6px">RPM</div></div>
+      <div class="sub num" id="idleSub"></div>
+    </div>
+    <div class="panel stat" data-slot="vss"><div class="label">Speed</div><div><span class="v num">—</span><span class="unit"></span></div><div class="bar"><i></i></div></div>
+    <div class="panel stat" data-slot="ect"><div class="label">Coolant</div><div><span class="v num">—</span><span class="unit"></span></div><div class="bar"><i></i></div></div>
+    <div class="panel stat" data-slot="batt"><div class="label">Battery</div><div><span class="v num">—</span><span class="unit"></span></div><div class="bar"><i></i></div></div>
+  </section>
+
+  <section class="tiles" id="tiles"></section>
+
+  <section class="fuel">
+    <div class="panel" id="o2Panel"><div class="label">Oxygen sensors</div><div id="o2Rows"></div></div>
+    <div class="panel" id="trimPanel"><div class="label">Fuel trims</div><div id="trimRows"></div></div>
+  </section>
+
+  <section class="lower">
+    <div class="panel"><div class="label">All values</div><div class="allvals" id="allVals"></div><div class="chips" id="flagChips"></div></div>
+    <div>
+      <div class="panel hidden" id="rawPanel" style="margin-bottom:14px">
+        <div class="label">Raw data bytes</div>
+        <div class="small" style="margin-top:4px">Bytes that just changed light up. Hover for the decimal value, the range seen and the value it's mapped to. Rev the engine: the RPM byte should move.</div>
+        <div class="raw" id="raw"></div>
+      </div>
+      <div class="panel"><div class="label">Definition</div><div id="defInfo" class="small notes"></div></div>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const TILES = [["tps", "Throttle"], ["maf", "Mass air flow"], ["map", "Manifold pressure"], ["spark", "Spark advance"],
+  ["knock", "Knock retard"], ["iac", "Idle air control"], ["injpw", "Injector pulse"], ["iat", "Intake air"], ["afr", "Air / fuel"]];
+const O2 = [["o2_l", "Left"], ["o2_r", "Right"]];
+const TRIMS = [["stft_l", "Short L"], ["stft_r", "Short R"], ["ltft_l", "Long L"], ["ltft_r", "Long R"]];
+
+let meta = null, latest = null, lastAt = 0, dirty = false, status = {};
+const bySlot = {}, slotEls = {}, valEls = {};
+let rawCells = [], rawPrev = null, rawSeen = [], rawWho = [];
+
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const fmt = (p, v) => (v === null || v === undefined) ? "—" : Number(v).toFixed(p ? p.digits : 1);
+const val = (slot) => { const p = bySlot[slot]; return p && latest ? latest.values[p.key] : null; };
+const frac = (p, v, lo, hi) => {
+  lo = lo ?? p.lo ?? 0; hi = hi ?? p.hi ?? 100;
+  return hi > lo ? clamp((v - lo) / (hi - lo), 0, 1) : 0;
+};
+const isC = (p) => /c/i.test(p.units) && !/v/i.test(p.units);
+const isPct = (p) => /%/.test(p.units);
+
+// Warning levels: "" | "warn" | "bad"
+function level(slot, v) {
+  const p = bySlot[slot];
+  if (v === null || v === undefined || !p) return "";
+  const rpm = val("rpm") || 0;
+  switch (slot) {
+    case "ect": return !isC(p) ? "" : v >= 112 ? "bad" : v >= 105 ? "warn" : v < 60 ? "cold" : "";
+    case "batt": return v > 15.2 || v < 11.8 ? "bad" : (rpm > 400 && v < 13.0) ? "warn" : "";
+    case "knock": return v >= 4 ? "bad" : v > 0.05 ? "warn" : "";
+    case "rpm": return v >= 5600 ? "bad" : "";
+    default:
+      if (/^(stft|ltft)/.test(slot) && isPct(p)) return Math.abs(v) >= 20 ? "bad" : Math.abs(v) >= 10 ? "warn" : "";
+      return "";
+  }
+}
+
+// ---- building the page --------------------------------------------------
+
+function polar(cx, cy, r, deg) { const a = deg * Math.PI / 180; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }
+function arcPath(cx, cy, r, a0, a1) {
+  const [x0, y0] = polar(cx, cy, r, a0), [x1, y1] = polar(cx, cy, r, a1);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+const G = { cx: 100, cy: 92, r: 76, a0: 135, sweep: 270 };
+
+function buildGauge() {
+  const p = bySlot.rpm;
+  const max = p && p.hi ? p.hi : 6500, red = Math.min(5600, max);
+  const ang = (v) => G.a0 + G.sweep * clamp(v / max, 0, 1);
+  $("#arcBg").setAttribute("d", arcPath(G.cx, G.cy, G.r, G.a0, G.a0 + G.sweep));
+  $("#arcVal").setAttribute("d", arcPath(G.cx, G.cy, G.r, G.a0, G.a0 + G.sweep));
+  $("#arcRed").setAttribute("d", arcPath(G.cx, G.cy, G.r, ang(red), G.a0 + G.sweep));
+  let ticks = "";
+  for (let k = 0; k * 1000 <= max; k++) {
+    const a = ang(k * 1000), [x0, y0] = polar(G.cx, G.cy, G.r - 10, a), [x1, y1] = polar(G.cx, G.cy, G.r - 16, a),
+      [tx, ty] = polar(G.cx, G.cy, G.r - 26, a);
+    ticks += `<line class="tick" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/><text class="ticklbl" x="${tx}" y="${ty}">${k}</text>`;
+  }
+  $("#ticks").innerHTML = ticks;
+}
+
+function buildStat(slot) {
+  const el = document.querySelector(`[data-slot="${slot}"]`);
+  const p = bySlot[slot];
+  if (!p) { el.classList.add("hidden"); return; }
+  if (el.querySelector(".unit")) el.querySelector(".unit").textContent = p.units;
+  slotEls[slot] = el;
+}
+
+function buildTiles() {
+  const box = $("#tiles");
+  for (const [slot, label] of TILES) {
+    const p = bySlot[slot];
+    if (!p) continue;
+    const el = document.createElement("div");
+    el.className = "panel tile";
+    el.innerHTML = `<div class="label"></div><div><span class="v num">—</span><span class="unit"></span></div><div class="bar"><i></i></div>`;
+    $(".label", el).textContent = label;
+    $(".unit", el).textContent = p.units;
+    el.title = p.name;
+    box.appendChild(el);
+    slotEls[slot] = el;
+  }
+}
+
+function buildRows(list, container, panel) {
+  let any = false;
+  for (const [slot, label] of list) {
+    const p = bySlot[slot];
+    if (!p) continue;
+    any = true;
+    const row = document.createElement("div");
+    row.className = "row";
+    row.title = p.name;
+    row.innerHTML = `<span class="name"></span><div class="track"><div class="fill"></div><div class="mid"></div></div><span class="v num">—</span>`;
+    $(".name", row).textContent = label;
+    container.appendChild(row);
+    slotEls[slot] = row;
+  }
+  if (!any) panel.classList.add("hidden");
+}
+
+function buildAll() {
+  const box = $("#allVals");
+  for (const p of meta.params) {
+    const el = document.createElement("div");
+    el.className = "kv";
+    el.innerHTML = `<span class="k"></span><span class="val num">—</span>`;
+    $(".k", el).textContent = p.name;
+    $(".k", el).title = `${p.name}  (byte ${p.offset}${p.bytes > 1 ? "–" + (p.offset + p.bytes - 1) : ""})` + (p.note ? `\n${p.note}` : "");
+    box.appendChild(el);
+    valEls[p.key] = $(".val", el);
+  }
+  const chips = $("#flagChips");
+  for (const f of meta.flags) {
+    const c = document.createElement("span");
+    c.className = "chip";
+    c.dataset.key = f.key;
+    c.textContent = f.name;
+    chips.appendChild(c);
+  }
+}
+
+function buildDefInfo() {
+  const badge = $("#defBadge");
+  badge.textContent = meta.badge || (meta.verified ? `Map: ${meta.name}` : "UNVERIFIED MAP");
+  badge.className = "badge" + (meta.verified ? "" : " provisional");
+  badge.title = `${meta.name} (${meta.source})`;
+  const info = $("#defInfo");
+  info.textContent = `${meta.name}  ·  ${meta.source}\nECU ${meta.ecu_id}  ·  request ${meta.request}\n\n${meta.notes || ""}`;
+  if (meta.warnings.length) {
+    const w = document.createElement("div");
+    w.className = "warnlist";
+    w.textContent = "\n" + meta.warnings.join("\n");
+    info.appendChild(w);
+  }
+}
+
+// ---- live updates --------------------------------------------------------
+
+function setStat(slot, v) {
+  const el = slotEls[slot], p = bySlot[slot];
+  if (!el) return;
+  $(".v", el).textContent = fmt(p, v);
+  const bar = $(".bar i", el);
+  if (bar) bar.style.width = v === null || v === undefined ? "0" : (frac(p, v) * 100).toFixed(1) + "%";
+  el.classList.remove("warn", "bad", "cold");
+  const lv = level(slot, v);
+  if (lv) el.classList.add(lv);
+}
+
+function setRow(slot, v, centred) {
+  const el = slotEls[slot], p = bySlot[slot];
+  if (!el) return;
+  $(".v", el).textContent = v === null || v === undefined ? "—" : fmt(p, v) + (p.units === "%" ? "%" : "");
+  const fill = $(".fill", el), mid = $(".mid", el);
+  if (v === null || v === undefined) { fill.style.width = "0"; return; }
+  if (centred) {   // centre-zero bar for fuel trims
+    const c = isPct(p) ? 0 : ((p.lo ?? 0) + (p.hi ?? 255)) / 2;
+    const half = isPct(p) ? 25 : ((p.hi ?? 255) - (p.lo ?? 0)) / 2;
+    const f = clamp((v - c) / half, -1, 1);
+    mid.style.left = "calc(50% - 1px)";
+    fill.style.left = (f < 0 ? 50 + f * 50 : 50) + "%";
+    fill.style.width = Math.abs(f * 50) + "%";
+  } else {         // O2: 0..max with a stoich line at 45% (≈450 mV)
+    fill.style.left = "0";
+    fill.style.width = (frac(p, v) * 100) + "%";
+    mid.style.left = "45%";
+  }
+  el.classList.remove("warn", "bad");
+  const lv = level(slot, v);
+  if (lv) el.classList.add(lv);
+}
+
+function render() {
+  dirty = false;
+  if (!latest) return;
+  const rpm = val("rpm");
+  if (bySlot.rpm) {
+    $("#rpmV").textContent = fmt(bySlot.rpm, rpm);
+    const f = rpm === null ? 0 : frac(bySlot.rpm, rpm, 0, bySlot.rpm.hi || 6500);
+    const arc = $("#arcVal");
+    arc.setAttribute("stroke-dasharray", `${(f * 100).toFixed(2)} 100`);
+    arc.classList.toggle("bad", level("rpm", rpm) === "bad");
+    const idle = val("idle_target");
+    $("#idleSub").textContent = idle !== null && bySlot.idle_target ? `idle target ${fmt(bySlot.idle_target, idle)}` : "";
+  }
+  for (const s of ["vss", "ect", "batt"]) setStat(s, val(s));
+  for (const [s] of TILES) setStat(s, val(s));
+  for (const [s] of O2) setRow(s, val(s), false);
+  for (const [s] of TRIMS) setRow(s, val(s), true);
+  for (const p of meta.params) {
+    const v = latest.values[p.key];
+    valEls[p.key].textContent = v === null || v === undefined ? "—" : `${fmt(p, v)} ${p.units}`.trim();
+  }
+  for (const f of meta.flags) {
+    const c = document.querySelector(`.chip[data-key="${f.key}"]`), on = latest.flags[f.key];
+    c.textContent = `${f.name}: ${on === null || on === undefined ? "—" : on ? f.on : f.off}`;
+    c.classList.toggle("on", !!on);
+    c.classList.toggle("alarm", (f.alarm === true && on === true) || (f.alarm === false && on === false));
+  }
+  if (!$("#rawPanel").classList.contains("hidden")) renderRaw();
+}
+
+function renderRaw() {
+  const hex = latest.packet || "";
+  const bytes = [];
+  for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.substr(i, 2), 16));
+  const box = $("#raw");
+  if (rawCells.length !== bytes.length) {
+    box.innerHTML = "";
+    rawCells = []; rawSeen = []; rawPrev = null; rawWho = bytes.map(() => []);
+    for (const p of meta.params) for (let b = p.offset; b < p.offset + p.bytes && b < bytes.length; b++) rawWho[b].push(p);
+    bytes.forEach((_, i) => {
+      if (i % 8 === 0) { const o = document.createElement("div"); o.className = "off"; o.textContent = i; box.appendChild(o); }
+      const c = document.createElement("div");
+      c.className = "b" + (rawWho[i].length ? " mapped" : "");
+      box.appendChild(c); rawCells.push(c); rawSeen.push([255, 0, 0]);
+    });
+  }
+  const now = performance.now();
+  bytes.forEach((b, i) => {
+    const c = rawCells[i], seen = rawSeen[i];
+    if (rawPrev && rawPrev[i] !== b) seen[2] = now;
+    seen[0] = Math.min(seen[0], b); seen[1] = Math.max(seen[1], b);
+    c.textContent = b.toString(16).toUpperCase().padStart(2, "0");
+    c.classList.toggle("hot", now - seen[2] < 700);
+    const who = rawWho[i].map(p => `${p.name}: ${fmt(p, latest.values[p.key])} ${p.units}` + (p.note ? `  [${p.note}]` : "")).join("\n");
+    c.title = `byte ${i}: ${b}  (seen ${seen[0]}–${seen[1]})` + (who ? "\n" + who : "\nnot mapped");
+  });
+  rawPrev = bytes;
+}
+
+// ---- status, buttons, events --------------------------------------------
+
+function showStatus(s) {
+  status = s;
+  const pill = $("#conn");
+  const map = { live: "live", connecting: "wait", "no-reply": "wait", starting: "wait" };
+  pill.className = "pill " + (map[s.state] || "bad");
+  const text = {
+    live: `${s.sim ? "Simulator" : "Live"} · ${s.hz} Hz`, connecting: "Connecting…", "no-reply": "ECU not answering",
+    "no-cable": "No cable", "cable-lost": "Cable lost", starting: "Starting…", "server-lost": "Dash server stopped",
+  }[s.state] || s.state;
+  $("#connText").textContent = text;
+  pill.title = s.detail || "";
+  const btn = $("#logBtn");
+  btn.classList.toggle("on", !!s.logging);
+  $("#logText").textContent = s.logging ? `REC ${s.log_file}` : "Logging off";
+  btn.title = s.logging ? `Logging to logs/${s.log_file} (${s.log_rows} rows). Click to stop.` : "Click to start a new log";
+  if (s.ok !== undefined) {
+    const other = Object.keys(s.other || {}).length ? ` · other modules ${Object.keys(s.other).join(" ")}` : "";
+    $("#counts").textContent = `${s.ok} frames · ${s.timeouts} missed${other}`;
+    $("#counts").title = `unframed bytes ${s.junk}; cable echo ${s.echo ? "yes" : "no"}; markers ${s.markers}`;
+  }
+}
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  return r.json();
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+async function mark() {
+  const r = await post("/api/mark");
+  toast(r.logged ? `Marker ${r.label} saved` : `Marker ${r.label} (not logging, so not saved)`);
+}
+function toggleRaw() {
+  $("#rawPanel").classList.toggle("hidden");
+  if (latest && !$("#rawPanel").classList.contains("hidden")) renderRaw();
+}
+
+async function init() {
+  meta = await (await fetch("/api/meta")).json();
+  for (const p of meta.params) if (p.slot && !bySlot[p.slot]) bySlot[p.slot] = p;
+  if (bySlot.rpm) buildGauge(); else $('[data-slot="rpm"]').classList.add("hidden");
+  ["vss", "ect", "batt"].forEach(buildStat);
+  buildTiles();
+  buildRows(O2, $("#o2Rows"), $("#o2Panel"));
+  buildRows(TRIMS, $("#trimRows"), $("#trimPanel"));
+  buildAll();
+  buildDefInfo();
+
+  $("#markBtn").onclick = mark;
+  $("#rawBtn").onclick = toggleRaw;
+  $("#logBtn").onclick = async () => showStatus(await post("/api/log", { on: !status.logging }));
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "m" || e.key === "M") mark();
+    if (e.key === "r" || e.key === "R") toggleRaw();
+  });
+
+  const es = new EventSource("/events");
+  es.addEventListener("sample", (e) => {
+    latest = JSON.parse(e.data);
+    lastAt = performance.now();
+    if (!dirty) { dirty = true; requestAnimationFrame(render); }
+  });
+  es.addEventListener("status", (e) => showStatus(JSON.parse(e.data)));
+  es.onerror = () => showStatus({ ...status, state: "server-lost", detail: "Lost contact with vtdash.py" });
+  setInterval(() => document.body.classList.toggle("stale", performance.now() - lastAt > 1500), 400);
+}
+init();
+</script>
+</body>
+</html>

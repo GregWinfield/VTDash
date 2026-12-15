@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+
+# ECU firmware and tuning definitions written by other people: not ours to redistribute.
+# Get them from pcmhacking.net.
+*.bin
+*.BIN
+*.zip
+*.xdf
+*.XDF
