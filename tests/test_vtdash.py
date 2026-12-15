@@ -251,8 +251,23 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("Coolant Temp [°C]", a[0])
 
 
+class EngineOffPort(SimulatedPort):
+    """Key on, engine off."""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.engine.running = False
+
+
+class SilentPort(SimulatedPort):
+    """An ECU that never answers, as with the ignition off."""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.answering = False
+
+
 class ConnectButton(unittest.TestCase):
-    """The dash talks to the car only between Connect and a hand-back."""
+    """The dash talks to the car only between Connect and a hand-back, and never quietens
+    the BCM (Mode 8) unless it has just seen the engine running."""
 
     def setUp(self):
         import vtdash
@@ -313,21 +328,76 @@ class ConnectButton(unittest.TestCase):
         self.assertIs(app.link.port, port)
 
     def test_engine_off_connection_stays_up(self):
-        class EngineOff(SimulatedPort):
-            def __init__(self, *a, **k):
-                super().__init__(*a, **k)
-                self.engine.running = False
-        app = self.start(auto=True, port_class=EngineOff)
+        app = self.start(auto=True, port_class=EngineOffPort)
         self.wait_for(lambda: app.link is not None and app.link.ok >= 5, "frames with the engine off")
         self.assertTrue(app.want_connect.is_set())
         self.assertEqual(app.latest["values"]["rpm"], 0)
 
+    def test_cranking_while_connected_with_the_engine_off_hands_back(self):
+        app = self.start(auto=True, port_class=EngineOffPort)
+        self.wait_for(lambda: app.link is not None and app.link.ok >= 3, "frames with the engine off")
+        port = app.link.port
+        sent = port.silence_count
+        port.engine.cranking = True
+        self.wait_for(lambda: not app.want_connect.is_set(), "the hand-back")
+        self.assertIn("cranked", app.note)
+        self.wait_for(lambda: not port.silenced, "Mode 9 to the BCM")
+        self.assertEqual(port.silence_count, sent)
+
+    def test_key_off_hands_back_without_quietening_again(self):
+        app = self.start(auto=True)
+        self.wait_for(lambda: app.state == "live" and app.link.ok >= 3, "live data")
+        port = app.link.port
+        sent = port.silence_count
+        port.answering = False                 # key off: the ECU loses power
+        self.wait_for(lambda: not app.want_connect.is_set(), "the hand-back")
+        self.assertIn("Lost the ECU", app.note)
+        self.assertEqual(app.link.timeouts, self.vtdash.LOST_AFTER)
+        self.wait_for(lambda: not port.silenced, "Mode 9 to the BCM")
+        self.assertEqual(port.silence_count, sent)   # no Mode 8 once the key went off
+
+    def test_quick_restart_hands_back_without_quietening_again(self):
+        # Key off and straight back to the starter: a missed reply, then cranking rpm.
+        app = self.start(auto=True)
+        self.wait_for(lambda: app.state == "live" and app.link.ok >= 3, "live data")
+        port = app.link.port
+        sent = port.silence_count
+        port.answering = False
+        self.wait_for(lambda: app.link.timeouts >= 1, "a missed reply")
+        port.engine.cranking = True
+        port.answering = True
+        self.wait_for(lambda: not app.want_connect.is_set(), "the hand-back")
+        self.wait_for(lambda: not port.silenced, "Mode 9 to the BCM")
+        self.assertEqual(port.silence_count, sent)
+
+    def test_requietens_a_talking_bcm_only_with_the_engine_running(self):
+        patcher = mock.patch.object(self.vtdash, "RESILENCE_GAP", 0.3)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Engine off: a BCM that starts talking again is left alone.
+        app = self.start(auto=True, port_class=EngineOffPort)
+        self.wait_for(lambda: app.link is not None and app.link.ok >= 3, "frames with the engine off")
+        port = app.link.port
+        sent = port.silence_count
+        port.silenced = False
+        time.sleep(1.0)
+        self.assertEqual(port.silence_count, sent)
+        self.assertTrue(app.want_connect.is_set())
+        app.request_connect(False)
+        self.wait_for(lambda: app.state == "idle", "idle")
+        # Engine running: it is quietened again.
+        app.request_connect(True)
+        self.wait_for(lambda: app.link.port is not port and app.link.ok >= 3, "a new connection")
+        app.link.port.engine.running = True
+        port = app.link.port
+        self.wait_for(lambda: app.latest["values"]["rpm"] > 400, "a running engine")
+        sent = port.silence_count
+        port.silenced = False
+        self.wait_for(lambda: port.silence_count > sent, "Mode 8 again")
+        self.assertTrue(app.want_connect.is_set())
+
     def test_gives_up_when_the_ecu_stops_answering(self):
-        class Silent(SimulatedPort):
-            def __init__(self, *a, **k):
-                super().__init__(*a, **k)
-                self.answering = False
-        app = self.start(auto=True, port_class=Silent)
+        app = self.start(auto=True, port_class=SilentPort)
         self.wait_for(lambda: not app.want_connect.is_set(), "giving up")
         self.assertIn("No answer", app.note)
         self.assertEqual(app.link.timeouts, self.vtdash.GIVE_UP_AFTER)

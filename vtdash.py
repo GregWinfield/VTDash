@@ -38,11 +38,10 @@ LOG_DIR = HERE / "logs"
 DASH_HTML = HERE / "web" / "dash.html"
 
 # When to let go of the bus.  Cranking turns the engine at roughly 150-250 rpm.
-ENGINE_RUNNING_RPM = 400   # at or above this the engine has started
-ENGINE_STOPPED_RPM = 200   # below this, after running, it has stopped or stalled
-STOPPED_FRAMES = 2         # frames in a row below ENGINE_STOPPED_RPM before handing the bus back
-RESILENCE_AFTER = 4        # missed replies before quietening the bus again
-GIVE_UP_AFTER = 8          # missed replies before handing the bus back and waiting for Connect
+ENGINE_RUNNING_RPM = 400   # below this the engine isn't running: stopping, stalled or being cranked
+LOST_AFTER = 2             # missed replies, once the engine has run, that mean the ECU lost power (key off)
+GIVE_UP_AFTER = 8          # missed replies before giving up when the engine hasn't run this connection
+RESILENCE_GAP = 5.0        # s: other modules talking again this long after quietening them: quieten again
 
 
 # ---------------------------------------------------------------------------
@@ -347,31 +346,23 @@ class App:
         ecu = self.defn.ecu_id
         self.set_state("connecting", f"Connecting to ECU {ecu:02X} on {where}")
         link.connect()
-        misses = slow = 0
+        misses = 0
         was_running = False
         last_connect = time.monotonic()
+        # Quietening the BCM while the engine is being cranked can upset the immobiliser, and
+        # a stopped engine may be restarted at once.  So Mode 8 goes out only at Connect and,
+        # while the latest frame shows the engine running, when other modules start talking
+        # again.  Anything that looks like the engine stopping, being cranked or losing power
+        # (key off) hands the bus back instead.  Connecting with the engine off (0 rpm) is
+        # allowed; the dash warns to disconnect before starting it.
         while not self.stopping.is_set() and self.want_connect.is_set():
             frame = link.poll()
             now = time.monotonic()
-            if frame is not None:
-                misses = 0
-                values = self.on_frame(frame)
-                rpm = values.get(self._rpm_key) if self._rpm_key else None
-                # A running engine that stops may be restarted at once, and cranking with the
-                # BCM quietened can upset the immobiliser: hand the bus back straight away.
-                # Connecting with the engine off is allowed (the dash warns about it).
-                if rpm is not None and rpm >= ENGINE_RUNNING_RPM:
-                    was_running, slow = True, 0
-                elif was_running and rpm is not None and rpm < ENGINE_STOPPED_RPM:
-                    slow += 1
-                    if slow >= STOPPED_FRAMES:
-                        return self._release("idle", "The engine stopped, so the bus was handed back to "
-                                                     "the car. Start it again, then tap Connect.")
-                else:
-                    slow = 0
-                self.set_state("live", f"Live: ECU {ecu:02X} on {where}")
-            else:
+            if frame is None:
                 misses += 1
+                if was_running and misses >= LOST_AFTER:
+                    return self._release("no-reply", "Lost the ECU (key turned off?), so the bus was handed "
+                                                     "back to the car. Start the engine, then tap Connect.")
                 if misses >= GIVE_UP_AFTER:
                     return self._release("no-reply", f"No answer from ECU {ecu:02X} on {where}, so the "
                                                      "dash stopped asking. Is the ignition on? Start the "
@@ -379,9 +370,21 @@ class App:
                 if misses >= 3:
                     self.set_state("no-reply", f"No answer from ECU {ecu:02X} on {where}. "
                                                "Is the ignition on and the engine running?")
-            # Other modules chattering again, or nothing back for a while: quieten the bus again.
-            if ((link.other_since_connect >= 3 and now - last_connect > 5)
-                    or (frame is None and misses == RESILENCE_AFTER)):
+                continue
+            misses = 0
+            values = self.on_frame(frame)
+            rpm = values.get(self._rpm_key) if self._rpm_key else None
+            running = rpm is not None and rpm >= ENGINE_RUNNING_RPM
+            if running:
+                was_running = True
+            elif rpm is not None and (was_running or rpm > 0):
+                return self._release("idle", "The engine stopped, so the bus was handed back to the car. "
+                                             "Start it again, then tap Connect." if was_running else
+                                             "The engine was being cranked, so the bus was handed back to "
+                                             "the car. Tap Connect once it's running.")
+            self.set_state("live", f"Live: ECU {ecu:02X} on {where}")
+            # Other modules talking again: quieten them again, but only with the engine running.
+            if running and link.other_since_connect >= 3 and now - last_connect > RESILENCE_GAP:
                 link.connect()
                 last_connect = time.monotonic()
         if not self.stopping.is_set():

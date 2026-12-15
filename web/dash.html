@@ -395,7 +395,7 @@ function render() {
 // Connected with the engine off (fine for checks like throttle sensor voltage): say to disconnect before starting it.
 function showEngineOff() {
   const rpm = val("rpm");
-  const off = !!status.want && status.state === "live" && !!bySlot.rpm && rpm !== null && rpm !== undefined && rpm < 200;
+  const off = !!status.want && status.state === "live" && !!bySlot.rpm && rpm !== null && rpm !== undefined && rpm < 400;
   $("#engineOff").classList.toggle("hidden", !off);
 }
 

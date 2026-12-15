@@ -32,9 +32,10 @@ On Linux or macOS, `pip install pyserial` and run `python3 vtdash.py`.
    cranking can upset the immobiliser.
 3. Each connection is logged to a new file, `logs\vt_YYYYMMDD_HHMMSS.csv`.
 4. **Disconnect** (or Ctrl+C in the console window) hands the bus back to the
-   body control module (Mode 9). The dash also hands it back by itself if a
-   running engine stops or stalls, or if the ECU stops answering; tap Connect
-   again once the engine is running.
+   body control module (Mode 9). The dash also hands it back by itself if the
+   engine stops, stalls or is cranked, if the key is turned off, or if the ECU
+   stops answering, and it only re-sends Mode 8 while the engine is running.
+   Tap Connect again once the engine is running.
 
 Connecting with the key on and the engine off works, for checks like the
 throttle sensor voltage; the dash then reminds you to disconnect before

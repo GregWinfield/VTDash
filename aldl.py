@@ -251,6 +251,7 @@ class SimEngine:
         self.t0 = time.monotonic()
         self.rng = random.Random(1)
         self.running = True   # False: key on, engine off
+        self.cranking = False  # True: the starter is turning the engine over
 
     def sample(self) -> dict[str, float]:
         t = time.monotonic() - self.t0
@@ -303,9 +304,11 @@ class SimEngine:
             "o2_l": o2_l, "o2_r": o2_r, "stft_l": stft, "stft_r": -stft * 0.8,
             "ltft_l": 3.9, "ltft_r": 2.3, "runtime": t, "prom_id": 0x1A5,
         }
-        if not self.running:
+        if self.cranking or not self.running:
             out.update(rpm=0.0, vss=0.0, tps=0.0, maf=0.0, spark=0.0, knock=0.0, injpw=0.0,
                        batt=12.5, o2_l=450.0, o2_r=450.0, stft_l=0.0, stft_r=0.0)
+        if self.cranking:
+            out.update(rpm=220 + n(-15, 15), batt=10.2, maf=2.0, spark=10.0)
         return out
 
 
@@ -330,6 +333,7 @@ class SimulatedPort:
         self.engine = SimEngine()
         self.answering = True   # False: the ECU ignores requests, as with the ignition off
         self.silenced = False
+        self.silence_count = 0  # Mode 8 frames received, so tests can check when they're sent
         self._queue: collections.deque = collections.deque()   # (release time, byte)
         self._bus_free = time.monotonic()
         self._next_chatter = time.monotonic()
@@ -391,6 +395,7 @@ class SimulatedPort:
         dev, mode = frame[0], (frame[2] if len(frame) > 3 else None)
         if dev == self.chatter_id and mode == MODE_SILENCE:
             self.silenced = True
+            self.silence_count += 1
         elif dev == self.chatter_id and mode == MODE_RESUME:
             self.silenced = False
         elif dev == self.defn.ecu_id and frame == self.defn.request:
