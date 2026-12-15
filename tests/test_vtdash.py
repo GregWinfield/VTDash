@@ -1,11 +1,17 @@
 """Run with:  python -m unittest discover -s tests   (from the VTDash folder)"""
 import csv
+import json
 import random
 import sys
 import tempfile
+import threading
 import time
+import types
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -243,6 +249,113 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertEqual(a[1][a[0].index("marker")], "M1")
         self.assertIn("Coolant Temp [°C]", a[0])
+
+
+class ConnectButton(unittest.TestCase):
+    """The dash talks to the car only between Connect and a hand-back."""
+
+    def setUp(self):
+        import vtdash
+        self.vtdash = vtdash
+        self.d = load_definition(PROVISIONAL)
+        self.d.reply_timeout = 0.15   # quicker give-up for the test
+
+    def start(self, auto=False, port_class=None):
+        if port_class:
+            patcher = mock.patch.object(self.vtdash, "SimulatedPort", port_class)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        args = types.SimpleNamespace(sim=True, no_echo=False, no_log=True, auto_connect=auto, port=None)
+        app = self.vtdash.App(args, self.d)
+        t = threading.Thread(target=app.poller, daemon=True)
+        t.start()
+
+        def stop():
+            app.stopping.set()
+            t.join(3)
+            app.shutdown()
+        self.addCleanup(stop)
+        return app
+
+    def wait_for(self, cond, what, timeout=5.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if cond():
+                return
+            time.sleep(0.02)
+        self.fail(f"timed out waiting for {what}")
+
+    def test_waits_for_connect_and_disconnect_hands_the_bus_back(self):
+        app = self.start()
+        time.sleep(0.5)
+        self.assertEqual(app.state, "idle")
+        self.assertIsNone(app.link)            # no port opened, nothing sent
+        app.request_connect(True)
+        self.wait_for(lambda: app.state == "live" and app.link.ok >= 3, "live data")
+        port = app.link.port
+        self.assertTrue(port.silenced)
+        app.request_connect(False)
+        self.wait_for(lambda: not port.silenced, "Mode 9 to the BCM")
+        self.wait_for(lambda: app.state == "idle", "idle")
+        self.assertIn("Disconnected", app.note)
+
+    def test_hands_the_bus_back_when_the_engine_stops(self):
+        app = self.start(auto=True)
+        self.wait_for(lambda: app.state == "live" and app.link.ok >= 2, "live data")
+        port = app.link.port
+        port.engine.running = False            # stall
+        self.wait_for(lambda: not app.want_connect.is_set(), "the hand-back")
+        self.assertIn("engine stopped", app.note)
+        self.wait_for(lambda: not port.silenced, "Mode 9 to the BCM")
+        ok = app.link.ok
+        time.sleep(0.5)
+        self.assertEqual(app.link.ok, ok)      # and it doesn't start asking again by itself
+        self.assertIs(app.link.port, port)
+
+    def test_engine_off_connection_stays_up(self):
+        class EngineOff(SimulatedPort):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                self.engine.running = False
+        app = self.start(auto=True, port_class=EngineOff)
+        self.wait_for(lambda: app.link is not None and app.link.ok >= 5, "frames with the engine off")
+        self.assertTrue(app.want_connect.is_set())
+        self.assertEqual(app.latest["values"]["rpm"], 0)
+
+    def test_gives_up_when_the_ecu_stops_answering(self):
+        class Silent(SimulatedPort):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                self.answering = False
+        app = self.start(auto=True, port_class=Silent)
+        self.wait_for(lambda: not app.want_connect.is_set(), "giving up")
+        self.assertIn("No answer", app.note)
+        self.assertEqual(app.link.timeouts, self.vtdash.GIVE_UP_AFTER)
+        self.wait_for(lambda: not app.link.port.silenced, "Mode 9 to the BCM")
+
+    def test_connect_endpoint(self):
+        from http.server import ThreadingHTTPServer
+        args = types.SimpleNamespace(sim=True, no_echo=False, no_log=True, auto_connect=False, port=None)
+        app = self.vtdash.App(args, self.d)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), self.vtdash.make_handler(app))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/api/connect"
+
+        def post(body, ctype="application/json"):
+            req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": ctype})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.load(r)
+
+        self.assertTrue(post({"on": True})["want"])
+        self.assertTrue(app.want_connect.is_set())
+        self.assertFalse(post({"on": False})["want"])
+        with self.assertRaises(urllib.error.HTTPError) as cm:   # a plain form post from another page
+            post({"on": True}, ctype="text/plain")
+        self.assertEqual(cm.exception.code, 415)
+        cm.exception.close()
+        self.assertFalse(app.want_connect.is_set())
 
 
 if __name__ == "__main__":

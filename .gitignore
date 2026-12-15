@@ -8,3 +8,8 @@ __pycache__/
 *.zip
 *.xdf
 *.XDF
+
+# Logs stay on the machine that made them: with GPS they would show where the car goes.
+# (The first logs from the car were committed before this rule and are kept as examples;
+# git add -f a log to publish it on purpose.)
+logs/

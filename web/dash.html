@@ -25,6 +25,7 @@ header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; a
 .pill.live { color: var(--text); }
 .pill.wait .dot { background: var(--warn); }
 .pill.bad .dot { background: var(--bad); }
+.pill.idle .dot { background: var(--dim); }
 .badge { font-size: 12px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
 .badge.provisional { border-color: var(--warn); color: var(--warn); }
 .spacer { flex: 1; }
@@ -32,6 +33,15 @@ button { background: var(--panel2); color: var(--text); border: 1px solid var(--
   padding: 7px 13px; font: inherit; font-size: 14px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button kbd { font: 11px ui-monospace, monospace; color: var(--muted); margin-left: 6px; }
+button.go { background: #12382a; border-color: var(--ok); }
+button.stop { border-color: var(--warn); }
+button.big { font-size: 24px; font-weight: 650; padding: 18px 46px; min-height: 72px; border-radius: 14px; }
+.connect { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px;
+  border-color: var(--ok); }
+.connect-title { font-size: 22px; font-weight: 650; }
+.connect-how { font-size: 17px; margin: 6px 0 4px; }
+.connect-note { color: var(--warn); margin-top: 8px; font-size: 14px; }
+.banner { border-color: var(--warn); color: var(--warn); font-size: 16px; }
 #logBtn.on { border-color: var(--bad); }
 #logBtn .rec { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--dim); margin-right: 7px; }
 #logBtn.on .rec { background: var(--bad); animation: pulse 1.6s infinite; }
@@ -119,12 +129,25 @@ body.stale .v, body.stale .val { opacity: .35; }
   <span id="defBadge" class="badge">—</span>
   <span class="spacer"></span>
   <span id="counts" class="small num"></span>
+  <button id="connBtn" class="go" title="Start the engine first">Connect<kbd>C</kbd></button>
   <button id="markBtn" title="Drop a marker into the log at this moment">Mark<kbd>M</kbd></button>
   <button id="logBtn"><span class="rec"></span><span id="logText">Log</span></button>
   <button id="rawBtn" title="Show the raw data bytes">Raw bytes<kbd>R</kbd></button>
 </header>
 
 <main>
+  <section class="panel connect" id="connectCard">
+    <div>
+      <div class="connect-title">Not connected to the car</div>
+      <div class="connect-how">Start the engine first, then tap Connect.</div>
+      <div class="small" id="connectDetail"></div>
+      <div class="connect-note hidden" id="connectNote"></div>
+    </div>
+    <button id="bigConnect" class="go big">Connect</button>
+  </section>
+  <div class="panel banner hidden" id="engineOff">Engine not running. <b>Tap Disconnect before you start it</b>:
+    quietening the bus while cranking can upset the immobiliser.</div>
+
   <section class="hero">
     <div class="panel gauge" data-slot="rpm">
       <svg viewBox="0 0 200 165" aria-hidden="true">
@@ -366,6 +389,14 @@ function render() {
     c.classList.toggle("alarm", (f.alarm === true && on === true) || (f.alarm === false && on === false));
   }
   if (!$("#rawPanel").classList.contains("hidden")) renderRaw();
+  showEngineOff();
+}
+
+// Connected with the engine off (fine for checks like throttle sensor voltage): say to disconnect before starting it.
+function showEngineOff() {
+  const rpm = val("rpm");
+  const off = !!status.want && status.state === "live" && !!bySlot.rpm && rpm !== null && rpm !== undefined && rpm < 200;
+  $("#engineOff").classList.toggle("hidden", !off);
 }
 
 function renderRaw() {
@@ -402,18 +433,35 @@ function renderRaw() {
 function showStatus(s) {
   status = s;
   const pill = $("#conn");
-  const map = { live: "live", connecting: "wait", "no-reply": "wait", starting: "wait" };
+  const map = { live: "live", connecting: "wait", "no-reply": "wait", starting: "wait", idle: "idle" };
   pill.className = "pill " + (map[s.state] || "bad");
   const text = {
     live: `${s.sim ? "Simulator" : "Live"} · ${s.hz} Hz`, connecting: "Connecting…", "no-reply": "ECU not answering",
     "no-cable": "No cable", "cable-lost": "Cable lost", starting: "Starting…", "server-lost": "Dash server stopped",
+    idle: "Not connected",
   }[s.state] || s.state;
   $("#connText").textContent = text;
   pill.title = s.detail || "";
+
+  if (s.want !== undefined) {   // Connect / Disconnect
+    const cb = $("#connBtn");
+    cb.innerHTML = (s.want ? "Disconnect" : "Connect") + "<kbd>C</kbd>";
+    cb.className = s.want ? "stop" : "go";
+    cb.title = s.want ? "Stop asking the ECU and hand the bus back to the car" : "Start the engine first";
+    $("#connectCard").classList.toggle("hidden", !!s.want);
+    $("#connectDetail").textContent = s.detail || "";
+    const note = $("#connectNote");
+    note.textContent = s.note || "";
+    note.classList.toggle("hidden", !s.note || s.note === s.detail);
+  }
+  showEngineOff();
+
   const btn = $("#logBtn");
-  btn.classList.toggle("on", !!s.logging);
-  $("#logText").textContent = s.logging ? `REC ${s.log_file}` : "Logging off";
-  btn.title = s.logging ? `Logging to logs/${s.log_file} (${s.log_rows} rows). Click to stop.` : "Click to start a new log";
+  btn.classList.toggle("on", !!s.log_file);
+  $("#logText").textContent = s.logging ? (s.log_file ? `REC ${s.log_file}` : "Log on") : "Logging off";
+  btn.title = !s.logging ? "Click to log (a new file each time you connect)"
+    : s.log_file ? `Logging to logs/${s.log_file} (${s.log_rows} rows). Click to stop.`
+    : "A new log starts when you connect. Click to turn logging off.";
   if (s.ok !== undefined) {
     const other = Object.keys(s.other || {}).length ? ` · other modules ${Object.keys(s.other).join(" ")}` : "";
     $("#counts").textContent = `${s.ok} frames · ${s.timeouts} missed${other}`;
@@ -439,6 +487,9 @@ async function mark() {
   const r = await post("/api/mark");
   toast(r.logged ? `Marker ${r.label} saved` : `Marker ${r.label} (not logging, so not saved)`);
 }
+async function toggleConnect() {
+  showStatus(await post("/api/connect", { on: !status.want }));
+}
 function toggleRaw() {
   $("#rawPanel").classList.toggle("hidden");
   if (latest && !$("#rawPanel").classList.contains("hidden")) renderRaw();
@@ -455,11 +506,14 @@ async function init() {
   buildAll();
   buildDefInfo();
 
+  $("#connBtn").onclick = toggleConnect;
+  $("#bigConnect").onclick = toggleConnect;
   $("#markBtn").onclick = mark;
   $("#rawBtn").onclick = toggleRaw;
   $("#logBtn").onclick = async () => showStatus(await post("/api/log", { on: !status.logging }));
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "c" || e.key === "C") toggleConnect();
     if (e.key === "m" || e.key === "M") mark();
     if (e.key === "r" || e.key === "R") toggleRaw();
   });

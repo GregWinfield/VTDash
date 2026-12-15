@@ -8,8 +8,9 @@
     python vtdash.py --redecode LOG   re-decode a log with another definition (--def)
     python vtdash.py --list-ports
 
-Start the engine BEFORE starting the dash: silencing the BCM while cranking can
-upset the immobiliser handshake.  See README.md.
+The dash doesn't talk to the car until you tap Connect.  Start the engine first:
+quietening the BCM while cranking can upset the immobiliser handshake.  If a
+running engine stops, the dash hands the bus back by itself.  See README.md.
 """
 from __future__ import annotations
 
@@ -35,6 +36,13 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_DEF = HERE / "definitions" / "vt_v6_a5_provisional.json"
 LOG_DIR = HERE / "logs"
 DASH_HTML = HERE / "web" / "dash.html"
+
+# When to let go of the bus.  Cranking turns the engine at roughly 150-250 rpm.
+ENGINE_RUNNING_RPM = 400   # at or above this the engine has started
+ENGINE_STOPPED_RPM = 200   # below this, after running, it has stopped or stalled
+STOPPED_FRAMES = 2         # frames in a row below ENGINE_STOPPED_RPM before handing the bus back
+RESILENCE_AFTER = 4        # missed replies before quietening the bus again
+GIVE_UP_AFTER = 8          # missed replies before handing the bus back and waiting for Connect
 
 
 # ---------------------------------------------------------------------------
@@ -158,13 +166,19 @@ class App:
         self.started = time.monotonic()
         self._lock = threading.Lock()
         self.log_prefix = "sim" if args.sim else "vt"
-        self.log: CsvLog | None = None if args.no_log else CsvLog(defn, prefix=self.log_prefix)
+        self.log_on = not args.no_log           # log each connection to a new file
+        self.log: CsvLog | None = None          # the open file, while connected
         self.marker_count = 0
         self._marker = ""
         self.state, self.detail, self.port_name = "starting", "", ""
+        self.note = ""   # why the last connection ended; shown on the dash until the next Connect
+        self.want_connect = threading.Event()   # set by Connect, cleared by Disconnect or a hand-back
+        if getattr(args, "auto_connect", False):
+            self.want_connect.set()
         self.link: ALDLLink | None = None
         self.latest: dict | None = None
         self._stamps: collections.deque = collections.deque(maxlen=20)
+        self._rpm_key = next((p.key for p in defn.params if p.slot == "rpm"), None)
 
     # -- called from the dash ---------------------------------------------
 
@@ -189,11 +203,12 @@ class App:
             hz = (len(self._stamps) - 1) / (self._stamps[-1] - self._stamps[0])
         return {
             "state": self.state, "detail": self.detail, "port": self.port_name, "sim": self.args.sim,
+            "want": self.want_connect.is_set(), "note": self.note,
             "hz": round(hz, 1),
             "ok": link.ok if link else 0, "timeouts": link.timeouts if link else 0,
             "junk": link.junk_bytes if link else 0, "echo": bool(link and link.echoes),
             "other": {f"{k:02X}": v for k, v in link.other.items()} if link else {},
-            "logging": self.log is not None,
+            "logging": self.log_on,
             "log_file": self.log.path.name if self.log else None,
             "log_rows": self.log.rows if self.log else 0,
             "markers": self.marker_count,
@@ -202,16 +217,27 @@ class App:
     def publish_status(self) -> None:
         self.hub.publish("status", self.status())
 
+    def request_connect(self, on: bool) -> None:
+        """The dash's Connect / Disconnect button."""
+        if on:
+            self.note = ""
+            self.want_connect.set()
+        else:
+            self.want_connect.clear()
+        self.publish_status()
+
     def set_logging(self, on: bool) -> None:
         with self._lock:
-            if on and self.log is None:
-                self.log = CsvLog(self.defn, prefix=self.log_prefix)
-                print(f"Logging to {self.log.path}")
-            elif not on and self.log is not None:
-                self.log.close()
-                print(f"Log closed: {self.log.path} ({self.log.rows} rows)")
-                self.log = None
+            self.log_on = on   # a file opens at the next frame from the car
+            if not on:
+                self._close_log()
         self.publish_status()
+
+    def _close_log(self) -> None:   # call with self._lock held
+        if self.log is not None:
+            self.log.close()
+            print(f"Log saved: {self.log.path} ({self.log.rows} rows)")
+            self.log = None
 
     def mark(self, text: str = "") -> dict:
         with self._lock:
@@ -228,7 +254,7 @@ class App:
             print(f"[{datetime.now():%H:%M:%S}] {detail or state}")
             self.publish_status()
 
-    def on_frame(self, frame: bytes) -> None:
+    def on_frame(self, frame: bytes) -> dict:
         now = time.monotonic()
         values, flags = self.defn.decode(frame)
         s = {"t": round(now - self.started, 3),
@@ -237,11 +263,15 @@ class App:
              "flags": flags, "frame": frame.hex(), "packet": self.defn.packet(frame).hex()}
         self._stamps.append(now)
         with self._lock:
+            if self.log_on and self.log is None:
+                self.log = CsvLog(self.defn, prefix=self.log_prefix)
+                print(f"Logging to {self.log.path}")
             if self.log:
                 self.log.write(s, self._marker)
             self._marker = ""
         self.latest = s
         self.hub.publish("sample", s)
+        return values
 
     def _open_port(self):
         if self.args.sim:
@@ -252,16 +282,18 @@ class App:
         return open_serial(name), name
 
     def poller(self) -> None:
+        """Talks to the car only between Connect and a hand-back; otherwise transmits nothing."""
         while not self.stopping.is_set():
+            if not self.want_connect.is_set():
+                self._wait_for_connect()
+                continue
             try:
                 port, name = self._open_port()
             except Exception as e:   # port busy, unplugged mid-open, ...
-                self.set_state("no-cable", f"Can't open the cable: {e}")
-                self.stopping.wait(2)
+                self._release("no-cable", f"Can't open the cable: {e}")
                 continue
             if port is None:
-                self.set_state("no-cable", "No ALDL cable found. Plug it in, or name it with --port COMx.")
-                self.stopping.wait(2)
+                self._release("no-cable", "No ALDL cable found. Plug it in, or name it with --port COMx.")
                 continue
             self.port_name = name
             self.link = link = ALDLLink(port, self.defn)
@@ -270,7 +302,7 @@ class App:
             except Exception as e:
                 if not isinstance(e, OSError):
                     traceback.print_exc()
-                self.set_state("cable-lost", f"Lost the cable on {name}: {e}")
+                self._release("cable-lost", f"Lost the cable on {name}: {e}")
             finally:
                 try:
                     link.disconnect()   # Mode 9: let the BCM carry on as normal
@@ -280,31 +312,80 @@ class App:
                     port.close()
                 except Exception:
                     pass
-            self.stopping.wait(2)
+                with self._lock:
+                    self._close_log()   # one log file per connection
+
+    def _release(self, state: str, note: str) -> None:
+        """Stop asking the car for data and wait for the next Connect."""
+        self.want_connect.clear()
+        self.note = note
+        self.set_state(state, note)
+
+    def _wait_for_connect(self) -> None:
+        """Not connected: wait for Connect, checking for the cable every couple of seconds."""
+        next_check = 0.0
+        while not self.stopping.is_set() and not self.want_connect.is_set():
+            if time.monotonic() >= next_check:
+                next_check = time.monotonic() + 2
+                self._show_idle()
+            self.want_connect.wait(0.25)
+
+    def _show_idle(self) -> None:
+        if self.args.sim:
+            return self.set_state("idle", "Simulated car ready. Tap Connect.")
+        try:
+            name = self.args.port or find_cable()
+        except Exception as e:   # e.g. two FTDI cables
+            return self.set_state("no-cable", str(e))
+        if name:
+            self.set_state("idle", f"Cable found on {name}. Start the engine, then tap Connect.")
+        else:
+            self.set_state("no-cable", "No ALDL cable found. Plug it in, or name it with --port COMx.")
 
     def _session(self, link: ALDLLink) -> None:
         where = "the simulated car" if self.args.sim else self.port_name
         ecu = self.defn.ecu_id
         self.set_state("connecting", f"Connecting to ECU {ecu:02X} on {where}")
         link.connect()
-        misses, last_connect = 0, time.monotonic()
-        while not self.stopping.is_set():
+        misses = slow = 0
+        was_running = False
+        last_connect = time.monotonic()
+        while not self.stopping.is_set() and self.want_connect.is_set():
             frame = link.poll()
             now = time.monotonic()
             if frame is not None:
                 misses = 0
+                values = self.on_frame(frame)
+                rpm = values.get(self._rpm_key) if self._rpm_key else None
+                # A running engine that stops may be restarted at once, and cranking with the
+                # BCM quietened can upset the immobiliser: hand the bus back straight away.
+                # Connecting with the engine off is allowed (the dash warns about it).
+                if rpm is not None and rpm >= ENGINE_RUNNING_RPM:
+                    was_running, slow = True, 0
+                elif was_running and rpm is not None and rpm < ENGINE_STOPPED_RPM:
+                    slow += 1
+                    if slow >= STOPPED_FRAMES:
+                        return self._release("idle", "The engine stopped, so the bus was handed back to "
+                                                     "the car. Start it again, then tap Connect.")
+                else:
+                    slow = 0
                 self.set_state("live", f"Live: ECU {ecu:02X} on {where}")
-                self.on_frame(frame)
             else:
                 misses += 1
+                if misses >= GIVE_UP_AFTER:
+                    return self._release("no-reply", f"No answer from ECU {ecu:02X} on {where}, so the "
+                                                     "dash stopped asking. Is the ignition on? Start the "
+                                                     "engine, then tap Connect.")
                 if misses >= 3:
                     self.set_state("no-reply", f"No answer from ECU {ecu:02X} on {where}. "
                                                "Is the ignition on and the engine running?")
             # Other modules chattering again, or nothing back for a while: quieten the bus again.
             if ((link.other_since_connect >= 3 and now - last_connect > 5)
-                    or (frame is None and misses % 8 == 0)):
+                    or (frame is None and misses == RESILENCE_AFTER)):
                 link.connect()
                 last_connect = time.monotonic()
+        if not self.stopping.is_set():
+            self._release("idle", "Disconnected: the bus is handed back to the car.")
 
     def status_loop(self) -> None:
         while not self.stopping.wait(1):
@@ -313,10 +394,7 @@ class App:
     def shutdown(self) -> None:
         self.stopping.set()
         with self._lock:
-            if self.log:
-                self.log.close()
-                print(f"Log saved: {self.log.path} ({self.log.rows} rows)")
-                self.log = None
+            self._close_log()
 
 
 def make_handler(app: App):
@@ -359,7 +437,10 @@ def make_handler(app: App):
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
                 return self._json({"error": "bad JSON"}, 400)
-            if self.path == "/api/log":
+            if self.path == "/api/connect":
+                app.request_connect(bool(body.get("on")))
+                self._json(app.status())
+            elif self.path == "/api/log":
                 app.set_logging(bool(body.get("on")))
                 self._json(app.status())
             elif self.path == "/api/mark":
@@ -420,7 +501,11 @@ def run_dash(args, defn: Definition) -> None:
             ips = []
         for ip in ips:
             print(f"      http://{ip}:{server.server_port}/  (from a phone on the same network)")
-    print(f"Log:  {app.log.path if app.log else 'off'}")
+    print(f"Log:  {'a new file in ' + str(LOG_DIR) + ' each time you connect' if app.log_on else 'off'}")
+    if app.want_connect.is_set():
+        print("Connecting straight away (--auto-connect): the engine should already be running.")
+    else:
+        print("Start the engine, then tap Connect on the dash.")
     print("Ctrl+C to stop.\n")
 
     threading.Thread(target=app.poller, name="poller", daemon=True).start()
@@ -548,6 +633,9 @@ def main() -> None:
                     help="data-stream definition: this tool's .json or a TunerPro .adx")
     ap.add_argument("--sim", action="store_true", help="use a simulated car instead of the cable")
     ap.add_argument("--no-echo", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--auto-connect", action="store_true",
+                    help="connect at start-up instead of waiting for the Connect button "
+                         "(only when the engine is already running)")
     ap.add_argument("--no-log", action="store_true", help="don't write a CSV log")
     ap.add_argument("--no-browser", action="store_true", help="don't open the dash in a browser")
     ap.add_argument("--lan", action="store_true",

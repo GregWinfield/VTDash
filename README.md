@@ -24,14 +24,22 @@ On Linux or macOS, `pip install pyserial` and run `python3 vtdash.py`.
 
 ## Using it in the car
 
-1. Plug the cable into the laptop and the diagnostic plug.
-2. **Start the engine first**, then run `run_dash.bat` (or `python vtdash.py`).
-   To talk to the ECU the logger quietens the body control module (Mode 8), and
-   doing that while cranking can upset the immobiliser.
-3. The dash opens at <http://127.0.0.1:8192/>. Every session is logged to
-   `logs\vt_YYYYMMDD_HHMMSS.csv`.
-4. Ctrl+C in the console window stops it and hands the bus back to the body
-   control module (Mode 9). Stop it this way before switching the engine off.
+1. Plug the cable into the laptop and the diagnostic plug, and run
+   `run_dash.bat` (or `python vtdash.py`). The dash opens at
+   <http://127.0.0.1:8192/>. It doesn't talk to the car yet.
+2. **Start the engine, then tap Connect** (or press **C**). To talk to the ECU
+   the logger quietens the body control module (Mode 8), and doing that while
+   cranking can upset the immobiliser.
+3. Each connection is logged to a new file, `logs\vt_YYYYMMDD_HHMMSS.csv`.
+4. **Disconnect** (or Ctrl+C in the console window) hands the bus back to the
+   body control module (Mode 9). The dash also hands it back by itself if a
+   running engine stops or stalls, or if the ECU stops answering; tap Connect
+   again once the engine is running.
+
+Connecting with the key on and the engine off works, for checks like the
+throttle sensor voltage; the dash then reminds you to disconnect before
+starting the engine. `--auto-connect` connects straight away at start-up, for
+when the engine is already running.
 
 **Have a passenger work the laptop.** The dash isn't meant for the driver to
 look at. Press **M** (or the Mark button) to drop a marker into the log the
@@ -98,6 +106,7 @@ as they change, and shows on hover what each byte is mapped to.
     --port COM5        use this port instead of finding the FTDI cable
     --def FILE         definition (.json or TunerPro .adx)
     --sim              simulated car
+    --auto-connect     connect at start-up instead of waiting for Connect
     --no-log           don't write a CSV
     --lan              also serve the dash to a phone or tablet on the same network
     --http-port N      dash web port (default 8192)
@@ -109,7 +118,7 @@ Settings, then Advanced, and set **Latency Timer** to 1 or 2 ms (the default is 
 ## Example logs
 
 `logs\` holds the first logs from the car: a cold start warming to about 83 °C
-at idle. They also caught a fault: an accelerator cable that didn't let the
+at idle. New logs stay on your machine: `logs/` is in `.gitignore`. They also caught a fault: an accelerator cable that didn't let the
 throttle fully close. The throttle position sensor sat at 0.53 V instead of
 0.45 V, the ECU treated the throttle as open and held the idle about 500 rpm
 above its target.

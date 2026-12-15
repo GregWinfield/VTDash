@@ -250,6 +250,7 @@ class SimEngine:
     def __init__(self):
         self.t0 = time.monotonic()
         self.rng = random.Random(1)
+        self.running = True   # False: key on, engine off
 
     def sample(self) -> dict[str, float]:
         t = time.monotonic() - self.t0
@@ -292,7 +293,7 @@ class SimEngine:
             stft, afr = 0.0, 12.9
         knock = 2.8 if 15 < c < 16.5 else 0.0
         spark = max(8.0, min(38.0, 15 + (rpm - idle) / 140 - thr * 12))
-        return {
+        out = {
             "rpm": rpm, "idle_target": idle, "vss": kmh, "ect": ect,
             "iat": 28 + (4 * warm if kmh < 1 else 0) + n(-0.3, 0.3),
             "batt": 14.1 + 0.05 * math.sin(t) + n(-0.03, 0.03),
@@ -302,6 +303,10 @@ class SimEngine:
             "o2_l": o2_l, "o2_r": o2_r, "stft_l": stft, "stft_r": -stft * 0.8,
             "ltft_l": 3.9, "ltft_r": 2.3, "runtime": t, "prom_id": 0x1A5,
         }
+        if not self.running:
+            out.update(rpm=0.0, vss=0.0, tps=0.0, maf=0.0, spark=0.0, knock=0.0, injpw=0.0,
+                       batt=12.5, o2_l=450.0, o2_r=450.0, stft_l=0.0, stft_r=0.0)
+        return out
 
 
 class SimulatedPort:
@@ -323,6 +328,7 @@ class SimulatedPort:
         self.timeout = 0.02
         self.is_open = True
         self.engine = SimEngine()
+        self.answering = True   # False: the ECU ignores requests, as with the ignition off
         self.silenced = False
         self._queue: collections.deque = collections.deque()   # (release time, byte)
         self._bus_free = time.monotonic()
@@ -388,7 +394,8 @@ class SimulatedPort:
         elif dev == self.chatter_id and mode == MODE_RESUME:
             self.silenced = False
         elif dev == self.defn.ecu_id and frame == self.defn.request:
-            self._schedule(self._reply(), self._bus_free + 0.004)
+            if self.answering:
+                self._schedule(self._reply(), self._bus_free + 0.004)
         elif dev == self.defn.ecu_id and mode in (MODE_SILENCE, MODE_RESUME):
             self._schedule(frame, self._bus_free + 0.002)   # the ECU acknowledges in kind
 
