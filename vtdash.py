@@ -189,7 +189,7 @@ class App:
             "request": d.request.hex(" ").upper(),
             "params": [{"key": p.key, "name": p.name, "units": p.units, "lo": p.lo, "hi": p.hi,
                         "digits": p.digits, "slot": p.slot, "offset": p.offset, "bytes": p.nbytes,
-                        "note": p.note}
+                        "note": p.note, "labels": p.labels}
                        for p in d.params],
             "flags": [{"key": f.key, "name": f.name, "on": f.on, "off": f.off, "alarm": f.alarm}
                       for f in d.flags],

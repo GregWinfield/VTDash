@@ -70,14 +70,11 @@
     {"key": "load_61", "name": "Engine Load (raw)", "units": "", "offset": 61, "lo": 0, "hi": 60, "note": "RAM 1A3F. Follows air per cylinder closely (r = 0.92 over a 2026-12-16 session): about 10 at warm idle in Park, 13 at idle in Drive, up to 29 in a rev, 0 at key-off; roughly (air per cylinder - 57) / 5.8. Scaling not known"},
     {"key": "byte_62", "name": "Byte 62", "units": "", "offset": 62, "lo": 0, "hi": 255, "note": "RAM 1A9F, not identified yet. Stayed 24 through the 2026-12-16 tests"},
     {"key": "byte_63", "name": "Byte 63", "units": "", "offset": 63, "lo": 0, "hi": 255, "note": "RAM 1A9E, not identified yet. Stayed 03 through the 2026-12-16 tests"},
-    {"key": "gear_selector", "name": "Gear Selector Switch", "units": "", "offset": 64, "lo": 0, "hi": 255, "note": "RAM 1A9C. Low 4 bits are the gear selector (range) switch, checked on the car 2026-12-16: Park 06 (0110), Reverse 0A (1010), Drive 09 (1001), Neutral probably 03 (0011, only seen in passing); 02 between P and R. 40 as the ECU powers down at key-off. 3/2/1 not checked yet"},
+    {"key": "gear", "slot": "gear", "name": "Gear Selector", "units": "", "offset": 64, "mask": 15, "labels": {"6": "P", "10": "R", "3": "N", "9": "D"}, "lo": 0, "hi": 15, "digits": 0, "note": "Low 4 bits of byte 64, shown on the dash's P R N D 3 2 1 strip: P 06, R 0A, N 03 (seen each time the lever passed through N), D 09. 02 for one frame between P and R. Codes for 3, 2 and 1 not known yet"},
+    {"key": "gear_selector", "name": "Gear Selector Switch (raw)", "units": "", "offset": 64, "lo": 0, "hi": 255, "note": "RAM 1A9C. Low 4 bits are the gear selector (range) switch, checked on the car 2026-12-16: Park 06 (0110), Reverse 0A (1010), Drive 09 (1001), Neutral probably 03 (0011, only seen in passing); 02 between P and R. 40 as the ECU powers down at key-off. 3/2/1 not checked yet"},
     {"key": "byte_65", "name": "Byte 65", "units": "", "offset": 65, "lo": 0, "hi": 255, "note": "RAM 1A9D, not identified yet. Stayed 00 through the 2026-12-16 tests"}
   ],
   "flags": [
-    {"key": "sel_p", "name": "In Park", "offset": 64, "mask": 15, "value": 6, "on": "yes", "off": "no"},
-    {"key": "sel_r", "name": "In Reverse", "offset": 64, "mask": 15, "value": 10, "on": "yes", "off": "no"},
-    {"key": "sel_n", "name": "In Neutral (likely)", "offset": 64, "mask": 15, "value": 3, "on": "yes", "off": "no"},
-    {"key": "sel_d", "name": "In Drive", "offset": 64, "mask": 15, "value": 9, "on": "yes", "off": "no"},
     {"key": "idle_mode", "name": "Idle Mode (likely)", "offset": 34, "mask": 128, "value": 128, "on": "yes", "off": "no"}
   ]
 }

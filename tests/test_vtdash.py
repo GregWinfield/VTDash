@@ -188,6 +188,29 @@ class Adx(unittest.TestCase):
         self.assertEqual(slots["Run Time"], "runtime")
 
 
+class GearSelector(unittest.TestCase):
+    def test_mask_and_labels(self):
+        d = load_definition(PROVISIONAL)
+        gear = next(p for p in d.params if p.key == "gear")
+        self.assertEqual(gear.slot, "gear")
+        packet = bytearray(66)
+        for raw, label in ((0x06, "P"), (0x0A, "R"), (0x03, "N"), (0x09, "D"), (0x46, "P")):
+            packet[64] = raw                        # 0x46: other bits set as well, still Park
+            value = d.decode(build_frame(0xF5, 0x01, bytes(packet)))[0]["gear"]
+            self.assertEqual(gear.labels.get(str(int(value))), label, hex(raw))
+        packet[64] = 0x40                           # key-off: no position
+        value = d.decode(build_frame(0xF5, 0x01, bytes(packet)))[0]["gear"]
+        self.assertNotIn(str(int(value)), gear.labels)
+        self.assertEqual(gear.encode(9), 9)         # the simulator can send Drive
+
+    def test_meta_carries_the_labels(self):
+        import vtdash
+        args = types.SimpleNamespace(sim=True, no_echo=False, no_log=True, auto_connect=False, port=None)
+        meta = vtdash.App(args, load_definition(PROVISIONAL)).meta()
+        gear = next(p for p in meta["params"] if p["key"] == "gear")
+        self.assertEqual(gear["labels"], {"6": "P", "10": "R", "3": "N", "9": "D"})
+
+
 class EndToEnd(unittest.TestCase):
     def setUp(self):
         self.d = load_definition(PROVISIONAL)
@@ -202,8 +225,10 @@ class EndToEnd(unittest.TestCase):
         link.disconnect()
         self.assertFalse(port.silenced)
         self.assertTrue(all(frames), f"missed replies: {frames}")
-        rpm = self.d.decode(frames[-1])[0]["rpm"]
+        values = self.d.decode(frames[-1])[0]
+        rpm = values["rpm"]
         self.assertTrue(500 < rpm < 7000, rpm)
+        self.assertEqual(values["gear"], 6)         # the simulated car starts in Park
         self.assertEqual(len(frames[0]), 70)   # $A5 message 0: 66 data bytes
         return link
 

@@ -90,8 +90,12 @@ class Param:
     digits: int | None = None
     slot: str | None = None      # dash position: rpm, ect, batt, ...
     note: str = ""
+    mask: int | None = None      # keep only these bits of the raw number (e.g. 15 for a switch nibble)
+    labels: dict | None = None   # value -> text shown instead of the number, e.g. {"6": "P"}
 
     def __post_init__(self):
+        if self.labels:
+            self.labels = {str(int(float(k))): str(v) for k, v in self.labels.items()}
         if self.bits not in (8, 16, 24, 32):
             raise ValueError(f"{self.name}: size must be 8, 16, 24 or 32 bits, not {self.bits}")
         if self.offset < 0:
@@ -116,8 +120,9 @@ class Param:
         end = self.offset + self.nbytes
         if end > len(packet):
             return None
-        return int.from_bytes(packet[self.offset:end], "little" if self.lsb_first else "big",
-                              signed=self.signed)
+        raw = int.from_bytes(packet[self.offset:end], "little" if self.lsb_first else "big",
+                             signed=self.signed)
+        return raw & self.mask if self.mask is not None else raw
 
     def convert(self, raw: int, others: dict | None = None) -> float | None:
         if self._fn is not None:
@@ -145,6 +150,8 @@ class Param:
         if self.refs:
             return None
         lo, hi = self.raw_range()
+        if self.mask is not None:
+            hi = min(hi, self.mask)
         if self._fn is None and not self.lookup and self.scale:
             return max(lo, min(hi, round((value - self.add) / self.scale)))
         a, b = lo, hi
@@ -326,7 +333,7 @@ def _json_steps(items) -> list[Step]:
 
 
 _PARAM_FIELDS = {"key", "name", "units", "offset", "bits", "signed", "lsb_first", "scale", "add",
-                 "equation", "var", "refs", "lookup", "lo", "hi", "digits", "slot", "note"}
+                 "equation", "var", "refs", "lookup", "lo", "hi", "digits", "slot", "note", "mask", "labels"}
 
 
 def load_json(path: Path) -> Definition:

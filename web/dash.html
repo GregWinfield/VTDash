@@ -55,7 +55,8 @@ main { padding: 14px 16px 30px; display: grid; gap: 14px; max-width: 1500px; mar
 
 .hero { display: grid; grid-template-columns: minmax(280px, 1.35fr) repeat(3, minmax(150px, 1fr)); gap: 14px; }
 .gauge { position: relative; display: flex; flex-direction: column; align-items: center; }
-.gauge svg { width: 100%; max-width: 360px; display: block; }
+.gauge .dial { position: relative; width: 100%; max-width: 360px; }
+.gauge svg { width: 100%; display: block; }
 .gauge .readout { position: absolute; left: 0; right: 0; top: 47%; text-align: center; }
 .gauge .v { font-size: 54px; font-weight: 650; line-height: 1; }
 .arc-bg { stroke: var(--panel2); }
@@ -65,6 +66,20 @@ main { padding: 14px 16px 30px; display: grid; gap: 14px; max-width: 1500px; mar
 .tick { stroke: var(--dim); stroke-width: 2; }
 .ticklbl { fill: var(--muted); font-size: 10px; text-anchor: middle; dominant-baseline: middle; }
 .sub { color: var(--muted); font-size: 13px; margin-top: -6px; }
+
+/* Gear selector: P R N D 3 2 1 with a green box that slides to the selected letter. */
+.gear { position: relative; display: flex; margin: 12px auto 2px; padding: 4px; border-radius: 12px;
+  background: var(--panel2); }
+.gear span { position: relative; z-index: 1; width: 40px; line-height: 40px; text-align: center;
+  font-size: 24px; font-weight: 700; color: var(--muted); transition: color .25s; }
+.gear span.unknown { color: var(--dim); }
+.gear span.on { color: #04130c; }
+.gear .box { position: absolute; z-index: 0; left: 4px; top: 4px; width: 40px; height: 40px; border-radius: 9px;
+  background: var(--ok); box-shadow: 0 0 14px rgba(61,220,151,.5); opacity: 0;
+  transition: transform .3s cubic-bezier(.3,.7,.3,1), opacity .25s; }
+.gear .box.between { opacity: .3; }
+.gear .box.on { opacity: 1; }
+body.stale .gear .box.on { opacity: .35; }
 
 .stat { display: flex; flex-direction: column; justify-content: space-between; min-height: 150px; }
 .stat .v { font-size: 52px; font-weight: 650; line-height: 1.05; }
@@ -150,14 +165,17 @@ body.stale .v, body.stale .val { opacity: .35; }
 
   <section class="hero">
     <div class="panel gauge" data-slot="rpm">
-      <svg viewBox="0 0 200 165" aria-hidden="true">
-        <g id="ticks"></g>
-        <path class="arc-bg" id="arcBg" fill="none" stroke-width="12" stroke-linecap="round"/>
-        <path class="arc-red" id="arcRed" fill="none" stroke-width="12"/>
-        <path class="arc-val" id="arcVal" fill="none" stroke-width="12" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>
-      </svg>
-      <div class="readout"><div class="v num" id="rpmV">—</div><div class="label" style="margin-top:6px">RPM</div></div>
+      <div class="dial">
+        <svg viewBox="0 0 200 165" aria-hidden="true">
+          <g id="ticks"></g>
+          <path class="arc-bg" id="arcBg" fill="none" stroke-width="12" stroke-linecap="round"/>
+          <path class="arc-red" id="arcRed" fill="none" stroke-width="12"/>
+          <path class="arc-val" id="arcVal" fill="none" stroke-width="12" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>
+        </svg>
+        <div class="readout"><div class="v num" id="rpmV">—</div><div class="label" style="margin-top:6px">RPM</div></div>
+      </div>
       <div class="sub num" id="idleSub"></div>
+      <div class="gear hidden" id="gear"><i class="box" id="gearBox"></i></div>
     </div>
     <div class="panel stat" data-slot="vss"><div class="label">Speed</div><div><span class="v num">—</span><span class="unit"></span></div><div class="bar"><i></i></div></div>
     <div class="panel stat" data-slot="ect"><div class="label">Coolant</div><div><span class="v num">—</span><span class="unit"></span></div><div class="bar"><i></i></div></div>
@@ -215,7 +233,11 @@ const bySlot = {}, slotEls = {}, valEls = {};
 let rawCells = [], rawPrev = null, rawSeen = [], rawWho = [];
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const fmt = (p, v) => (v === null || v === undefined) ? "—" : Number(v).toFixed(p ? p.digits : 1);
+const fmt = (p, v) => {
+  if (v === null || v === undefined) return "—";
+  const label = p && p.labels ? p.labels[String(Math.round(v))] : undefined;   // e.g. gear 6 -> "P"
+  return label !== undefined ? label : Number(v).toFixed(p ? p.digits : 1);
+};
 const val = (slot) => { const p = bySlot[slot]; return p && latest ? latest.values[p.key] : null; };
 const frac = (p, v, lo, hi) => {
   lo = pick(lo, p.lo, 0); hi = pick(hi, p.hi, 100);
@@ -263,6 +285,40 @@ function buildGauge() {
     ticks += `<line class="tick" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/><text class="ticklbl" x="${tx}" y="${ty}">${k}</text>`;
   }
   $("#ticks").innerHTML = ticks;
+}
+
+// Gear selector strip.  The definition's gear param maps selector codes to letters; letters
+// it doesn't know a code for yet (3, 2, 1 on the VT so far) show greyed out.
+const GEAR_ORDER = ["P", "R", "N", "D", "3", "2", "1"], GEAR_W = 40;
+let gearLetters = [], gearCells = [];
+
+function buildGear() {
+  const p = bySlot.gear;
+  if (!p || !p.labels) return;
+  const known = Object.keys(p.labels).map(k => p.labels[k]);
+  gearLetters = GEAR_ORDER.concat(known.filter(l => GEAR_ORDER.indexOf(l) < 0));
+  const box = $("#gear");
+  for (const letter of gearLetters) {
+    const s = document.createElement("span");
+    s.textContent = letter;
+    if (known.indexOf(letter) < 0) { s.className = "unknown"; s.title = "Selector code not known yet"; }
+    box.appendChild(s);
+    gearCells.push(s);
+  }
+  box.title = p.name + (p.note ? "\n" + p.note : "");
+  box.classList.remove("hidden");
+}
+
+function renderGear() {
+  if (!gearCells.length) return;
+  const p = bySlot.gear, v = val("gear");
+  const label = v === null || v === undefined ? undefined : p.labels[String(Math.round(v))];
+  const i = gearLetters.indexOf(label);
+  const box = $("#gearBox");
+  if (i >= 0) box.style.transform = "translateX(" + (i * GEAR_W) + "px)";   // stays put between positions
+  box.classList.toggle("on", i >= 0);
+  box.classList.toggle("between", i < 0 && v !== null && v !== undefined);
+  gearCells.forEach((c, k) => c.classList.toggle("on", k === i));
 }
 
 function buildStat(slot) {
@@ -391,6 +447,7 @@ function render() {
     const idle = val("idle_target");
     $("#idleSub").textContent = idle !== null && bySlot.idle_target ? `idle target ${fmt(bySlot.idle_target, idle)}` : "";
   }
+  renderGear();
   for (const s of ["vss", "ect", "batt"]) setStat(s, val(s));
   for (const [s] of TILES) setStat(s, val(s));
   for (const [s] of O2) setRow(s, val(s), false);
@@ -516,6 +573,7 @@ async function init() {
   meta = await (await fetch("/api/meta")).json();
   for (const p of meta.params) if (p.slot && !bySlot[p.slot]) bySlot[p.slot] = p;
   if (bySlot.rpm) buildGauge(); else $('[data-slot="rpm"]').classList.add("hidden");
+  buildGear();
   ["vss", "ect", "batt"].forEach(buildStat);
   buildTiles();
   buildRows(O2, $("#o2Rows"), $("#o2Panel"));

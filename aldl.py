@@ -293,6 +293,16 @@ class SimEngine:
             o2_l = o2_r = 860 + n(-20, 20)
             stft, afr = 0.0, 12.9
         knock = 2.8 if 15 < c < 16.5 else 0.0
+        # Gear selector codes as the VT sends them: Park, through R and N into Drive to pull
+        # away, then back through N and R to Park.  P 6, R 10, N 3, D 9.
+        if c < 13.4 or c >= 57.6:
+            gear = 6
+        elif c < 13.7 or c >= 57.3:
+            gear = 10
+        elif c < 14.0 or c >= 57.0:
+            gear = 3
+        else:
+            gear = 9
         spark = max(8.0, min(38.0, 15 + (rpm - idle) / 140 - thr * 12))
         out = {
             "rpm": rpm, "idle_target": idle, "vss": kmh, "ect": ect,
@@ -302,7 +312,7 @@ class SimEngine:
             "iac": (22 + 25 * (1 - warm) if kmh < 1 else 14) + n(-1, 1),
             "injpw": 1.9 + maf * 0.09, "afr": afr,
             "o2_l": o2_l, "o2_r": o2_r, "stft_l": stft, "stft_r": -stft * 0.8,
-            "ltft_l": 3.9, "ltft_r": 2.3, "runtime": t, "prom_id": 0x1A5,
+            "ltft_l": 3.9, "ltft_r": 2.3, "runtime": t, "prom_id": 0x1A5, "gear": gear,
         }
         if self.cranking or not self.running:
             out.update(rpm=0.0, vss=0.0, tps=0.0, maf=0.0, spark=0.0, knock=0.0, injpw=0.0,

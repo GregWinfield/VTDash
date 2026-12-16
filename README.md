@@ -73,7 +73,7 @@ stream means what.
 | 38 | Air per cylinder | x4 mg |
 | 43-44 | Spark advance | signed, x90/256 degrees, **no** offset |
 | 61 | Engine load, raw (follows air per cylinder) | not known |
-| 64 | Gear selector switch, low 4 bits | P 06, R 0A, D 09, N probably 03 |
+| 64 | Gear selector switch, low 4 bits (the dash's P R N D 3 2 1 strip) | P 06, R 0A, N 03, D 09; 3/2/1 not known yet |
 
 Still open: bytes 57-60, 62, 63 and 65 are unidentified (they didn't change with
 AC, lights, demister, steering lock, revs or P/R/D), and byte 28 is only a
