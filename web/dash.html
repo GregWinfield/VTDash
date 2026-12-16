@@ -186,8 +186,25 @@ body.stale .v, body.stale .val { opacity: .35; }
 <div id="toast"></div>
 
 <script>
+// Plain old JavaScript on purpose: if the main script below won't run (an old car-radio
+// browser, say), say so on screen, since there's no developer console to look in.
+window.onerror = function (msg, src, line) {
+  var d = document.getElementById("jsError");
+  if (!d) {
+    d = document.createElement("div");
+    d.id = "jsError";
+    d.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99;padding:12px 16px;" +
+      "background:#6b1d2c;color:#fff;font:16px/1.4 sans-serif";
+    document.body.appendChild(d);
+  }
+  d.textContent = "This browser can't run the dash: " + msg + " (line " + line + "). Browser: " + navigator.userAgent;
+};
+</script>
+<script>
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
+// First value that isn't null or undefined (stands in for ??, which older browsers lack).
+const pick = (...xs) => xs.find(x => x !== null && x !== undefined);
 const TILES = [["tps", "Throttle"], ["maf", "Mass air flow"], ["map", "Manifold pressure"], ["spark", "Spark advance"],
   ["knock", "Knock retard"], ["iac", "Idle air control"], ["injpw", "Injector pulse"], ["iat", "Intake air"], ["afr", "Air / fuel"]];
 const O2 = [["o2_l", "Left"], ["o2_r", "Right"]];
@@ -201,7 +218,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const fmt = (p, v) => (v === null || v === undefined) ? "—" : Number(v).toFixed(p ? p.digits : 1);
 const val = (slot) => { const p = bySlot[slot]; return p && latest ? latest.values[p.key] : null; };
 const frac = (p, v, lo, hi) => {
-  lo = lo ?? p.lo ?? 0; hi = hi ?? p.hi ?? 100;
+  lo = pick(lo, p.lo, 0); hi = pick(hi, p.hi, 100);
   return hi > lo ? clamp((v - lo) / (hi - lo), 0, 1) : 0;
 };
 const isC = (p) => /c/i.test(p.units) && !/v/i.test(p.units);
@@ -345,8 +362,8 @@ function setRow(slot, v, centred) {
   const fill = $(".fill", el), mid = $(".mid", el);
   if (v === null || v === undefined) { fill.style.width = "0"; return; }
   if (centred) {   // centre-zero bar for fuel trims
-    const c = isPct(p) ? 0 : ((p.lo ?? 0) + (p.hi ?? 255)) / 2;
-    const half = isPct(p) ? 25 : ((p.hi ?? 255) - (p.lo ?? 0)) / 2;
+    const c = isPct(p) ? 0 : (pick(p.lo, 0) + pick(p.hi, 255)) / 2;
+    const half = isPct(p) ? 25 : (pick(p.hi, 255) - pick(p.lo, 0)) / 2;
     const f = clamp((v - c) / half, -1, 1);
     mid.style.left = "calc(50% - 1px)";
     fill.style.left = (f < 0 ? 50 + f * 50 : 50) + "%";
@@ -525,7 +542,7 @@ async function init() {
     if (!dirty) { dirty = true; requestAnimationFrame(render); }
   });
   es.addEventListener("status", (e) => showStatus(JSON.parse(e.data)));
-  es.onerror = () => showStatus({ ...status, state: "server-lost", detail: "Lost contact with vtdash.py" });
+  es.onerror = () => showStatus(Object.assign({}, status, { state: "server-lost", detail: "Lost contact with vtdash.py" }));
   setInterval(() => document.body.classList.toggle("stale", performance.now() - lastAt > 1500), 400);
 }
 init();
